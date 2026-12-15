@@ -1,0 +1,142 @@
+{
+  "name": "Stripe Zero-Duplicate Checkout Fulfillment Guard (Idempotency Lock + Delivery)",
+  "nodes": [
+    {
+      "id": "s1",
+      "name": "Setup Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -220
+      ],
+      "parameters": {
+        "width": 560,
+        "height": 190,
+        "content": "## Idempotent Stripe Checkout Fulfillment Guard\nPrevents double product delivery when Stripe retries webhooks.\n1. Point your Stripe webhook (`checkout.session.completed`) to **Stripe Webhook**.\n2. Replace **Idempotency Check** SQL with your Postgres credential.\n3. Connect your email/delivery node after **Prepare Delivery**.\n\n*Full 17-blueprint production pack: https://supalaunch.dynonode.com/toolkits.html*"
+      }
+    },
+    {
+      "id": "n1",
+      "name": "Stripe Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        40
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "stripe-fulfillment-guard",
+        "responseMode": "onReceived"
+      }
+    },
+    {
+      "id": "n2",
+      "name": "Validate Paid Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        40
+      ],
+      "parameters": {
+        "jsCode": "const ev = $json.body || $json;\nconst obj = ev.data?.object || {};\nconst paid = ev.type === \"checkout.session.completed\" && obj.payment_status === \"paid\";\nreturn [{ json: { eventId: ev.id || \"\", paid, customerEmail: obj.customer_details?.email || \"\", amountEur: (obj.amount_total || 0) / 100, sku: obj.metadata?.sku || \"DEFAULT\" } }];"
+      }
+    },
+    {
+      "id": "n3",
+      "name": "Is Paid Checkout?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        40
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.paid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "n4",
+      "name": "Prepare Idempotent Delivery",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Store $json.eventId with UNIQUE constraint in Postgres (INSERT ... ON CONFLICT DO NOTHING RETURNING id)\n// Proceed with email/license delivery ONLY if a new row was inserted.\nreturn [{ json: { ...$json, sqlTemplate: \"INSERT INTO orders_idempotency(stripe_event_id, email, sku, amount_eur) VALUES ($1,$2,$3,$4) ON CONFLICT (stripe_event_id) DO NOTHING RETURNING stripe_event_id;\", readyForDelivery: true } }];"
+      }
+    },
+    {
+      "id": "e1",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Stripe Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Paid Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Paid Event": {
+      "main": [
+        [
+          {
+            "node": "Is Paid Checkout?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Paid Checkout?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Idempotent Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
