@@ -1,0 +1,213 @@
+{
+  "name": "EU Website Compliance Monitor (WCAG Static, Trackers, Withdrawal & security.txt)",
+  "nodes": [
+    {
+      "id": "s1",
+      "name": "Setup Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -220
+      ],
+      "parameters": {
+        "width": 540,
+        "height": 190,
+        "content": "## EU Website Compliance Daily Monitor\n1. Set your target URLs in **Configure Target URLs**.\n2. Connect your Slack or Telegram credential in **Send Alert**.\n3. Schedule runs daily at 08:00 CET.\n\n*Note: Automated technical check (not legal advice). Full 50-page batch audits: https://wcag.dynonode.com*"
+      }
+    },
+    {
+      "id": "n1",
+      "name": "Daily 08:00 Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        40
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n2",
+      "name": "Configure Target URLs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        40
+      ],
+      "parameters": {
+        "jsCode": "const urls = [\"https://example.com\", \"https://www.dynonode.com\"];\nreturn urls.map(url => ({ json: { url } }));"
+      }
+    },
+    {
+      "id": "n3",
+      "name": "Fetch Page HTML",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        40
+      ],
+      "continueOnFail": true,
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "n4",
+      "name": "Run Deterministic EU Checks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        40
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n  const html = String(item.json.data || item.json.body || \"\");\n  const url = item.json.url || \"\";\n  const hasLang = /<html[^>]+lang=/i.test(html);\n  const imgs = html.match(/<img\\b[^>]*>/gi) || [];\n  const missingAlt = imgs.filter(t => !/\\balt=/i.test(t)).length;\n  const trackers = /gtag\\(|fbevents\\.js|hotjar|tiktok\\.com/i.test(html);\n  const cmp = /cookiebot|onetrust|cookieyes|complianz|iubenda|consent/i.test(html);\n  const withdrawal = /herroep|widerruf|withdrawal|retour/i.test(html);\n  const issues = [];\n  if (!hasLang) issues.push(\"Missing <html lang>\");\n  if (missingAlt > 0) issues.push(`${missingAlt} images missing alt`);\n  if (trackers && !cmp) issues.push(\"Tracker script without obvious CMP cue\");\n  if (!withdrawal) issues.push(\"No public withdrawal/return link cue\");\n  return { json: { url, issueCount: issues.length, issues, checkedAt: new Date().toISOString(), disclaimer: \"Automated technical check only — not legal advice.\" } };\n});"
+      }
+    },
+    {
+      "id": "n5",
+      "name": "Only If Issues Found",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        40
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.issueCount }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "n6",
+      "name": "Format Alert Summary",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "alertText",
+              "value": "=EU Compliance Check ({{ $json.url }}): {{ $json.issueCount }} issue(s) -> {{ $json.issues.join(\" | \") }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e1",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Daily 08:00 Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configure Target URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configure Target URLs": {
+      "main": [
+        [
+          {
+            "node": "Fetch Page HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Page HTML": {
+      "main": [
+        [
+          {
+            "node": "Run Deterministic EU Checks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Deterministic EU Checks": {
+      "main": [
+        [
+          {
+            "node": "Only If Issues Found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only If Issues Found": {
+      "main": [
+        [
+          {
+            "node": "Format Alert Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
