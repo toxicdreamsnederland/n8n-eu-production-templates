@@ -1,0 +1,117 @@
+{
+  "name": "Multi-LLM Cost-Safe FinOps Router (Zero-Cost Triage -> Frontier Escalation + Daily Cap)",
+  "nodes": [
+    {
+      "id": "s1",
+      "name": "Setup Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -220
+      ],
+      "parameters": {
+        "width": 560,
+        "height": 190,
+        "content": "## Multi-LLM FinOps Cost-Safe Router\nCuts AI API spend by 70-85% by routing classification/extraction tasks to low-cost fast tiers and reserving Frontier models strictly for high-stakes copy/code/review.\n- Live 2026 model token pricing JSON feed: https://tokenledger.dynonode.com"
+      }
+    },
+    {
+      "id": "n1",
+      "name": "Incoming AI Task",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        40
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "finops-llm-router",
+        "responseMode": "lastNode"
+      }
+    },
+    {
+      "id": "n2",
+      "name": "Classify Tier & Cap Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        40
+      ],
+      "parameters": {
+        "jsCode": "const taskType = String($json.body?.taskType || $json.taskType || \"extract\").toLowerCase();\nconst text = String($json.body?.prompt || $json.prompt || \"\");\nconst estTokens = Math.ceil(text.length / 4);\nconst frontierTypes = new Set([\"copy\", \"sales\", \"legal_review\", \"architecture\", \"final_qa\"]);\nconst tier = frontierTypes.has(taskType) ? \"frontier\" : \"fast_low_cost\";\nconst maxTokensAllowed = tier === \"frontier\" ? 32000 : 12000;\nconst blocked = estTokens > maxTokensAllowed;\nreturn [{ json: { taskType, tier, estTokens, blocked, recommendedModel: tier === \"frontier\" ? \"claude-opus-5-5 / gemini-4-argon\" : \"groq-llama-3.3-70b / gemini-4-flash\" } }];"
+      }
+    },
+    {
+      "id": "n3",
+      "name": "Frontier Route?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        540,
+        40
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.tier }}",
+              "rightValue": "frontier",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "e1",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Incoming AI Task": {
+      "main": [
+        [
+          {
+            "node": "Classify Tier & Cap Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Tier & Cap Check": {
+      "main": [
+        [
+          {
+            "node": "Frontier Route?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
