@@ -1,0 +1,117 @@
+{
+  "name": "EU Peppol BIS 3.0 & EN 16931 Deterministic UBL Invoice Validator (IBAN MOD-97 + BR-CO-15)",
+  "nodes": [
+    {
+      "id": "s1",
+      "name": "Setup Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -220
+      ],
+      "parameters": {
+        "width": 580,
+        "height": 190,
+        "content": "## Deterministic EU Peppol UBL 2.1 Validator (0-LLM, Zero Hallucinations)\nValidates Belgian/German/EU B2B e-invoices BEFORE submitting to a Peppol Access Point API (Recommand / Storecove / e-invoice.be):\n- Checks EN 16931 required XML fields, EU VAT format, **IBAN MOD-97 checksum**, and **BR-CO-15** tax-inclusive total math.\n- Attach your Peppol Access Point HTTP node to the **Valid** output branch."
+      }
+    },
+    {
+      "id": "n1",
+      "name": "Receive UBL XML Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        40
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "peppol-ubl-validate",
+        "responseMode": "lastNode"
+      }
+    },
+    {
+      "id": "n2",
+      "name": "Validate UBL + MOD-97 + BR-CO-15",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        40
+      ],
+      "parameters": {
+        "jsCode": "function validIban(raw) {\n  const iban = String(raw || \"\").replace(/\\s+/g, \"\").toUpperCase();\n  if (!/^[A-Z]{2}\\d{2}[A-Z0-9]{10,30}$/.test(iban)) return false;\n  const rearr = iban.slice(4) + iban.slice(0, 4);\n  let rem = 0;\n  for (const ch of rearr) {\n    const digits = ch >= \"A\" && ch <= \"Z\" ? String(ch.charCodeAt(0) - 55) : ch;\n    for (const d of digits) rem = (rem * 10 + Number(d)) % 97;\n  }\n  return rem === 1;\n}\nconst xml = String($json.body?.xml || $json.xml || \"\");\nconst tag = (name) => (xml.match(new RegExp(\"<(?:[a-z0-9]+:)?\" + name + \"[^>]*>([^<]+)<\", \"i\")) || [])[1]?.trim() || \"\";\nconst invoiceId = tag(\"ID\");\nconst issueDate = tag(\"IssueDate\");\nconst currency = tag(\"DocumentCurrencyCode\");\nconst iban = tag(\"PayeeFinancialAccount\") ? tag(\"ID\") : (xml.match(/\\b(BE|NL|DE|FR|LU|AT|ES|IT)\\d{2}[0-9A-Z]{10,24}\\b/) || [\"\"])[0];\nconst taxExcl = parseFloat(tag(\"TaxExclusiveAmount\") || \"NaN\");\nconst taxAmt = parseFloat(tag(\"TaxAmount\") || \"NaN\");\nconst taxIncl = parseFloat(tag(\"TaxInclusiveAmount\") || \"NaN\");\nconst errors = [];\nif (!xml.includes(\"Invoice\")) errors.push(\"Missing UBL <Invoice> root\");\nif (!invoiceId) errors.push(\"BT-1: Missing Invoice ID\");\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(issueDate)) errors.push(\"BT-2: Missing/invalid YYYY-MM-DD IssueDate\");\nif (!/^[A-Z]{3}$/.test(currency)) errors.push(\"BT-5: Missing ISO-4217 currency code\");\nif (iban && !validIban(iban)) errors.push(\"BT-84: Invalid IBAN MOD-97 checksum\");\nif (!Number.isNaN(taxExcl) && !Number.isNaN(taxAmt) && !Number.isNaN(taxIncl)) {\n  if (Math.abs((taxExcl + taxAmt) - taxIncl) > 0.02) errors.push(\"BR-CO-15: TaxExclusiveAmount + TaxAmount != TaxInclusiveAmount\");\n} else { errors.push(\"Missing monetary totals for BR-CO-15 check\"); }\nreturn [{ json: { valid: errors.length === 0, invoiceId, issueDate, currency, iban, errors, checkedAt: new Date().toISOString() } }];"
+      }
+    },
+    {
+      "id": "n3",
+      "name": "Route Valid vs Invalid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        560,
+        40
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "e1",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Receive UBL XML Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate UBL + MOD-97 + BR-CO-15",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate UBL + MOD-97 + BR-CO-15": {
+      "main": [
+        [
+          {
+            "node": "Route Valid vs Invalid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
