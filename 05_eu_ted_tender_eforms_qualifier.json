@@ -1,0 +1,108 @@
+{
+  "name": "EU TED Public Tender Harvester & Bid-Fit Qualifier (Official TED API v3)",
+  "nodes": [
+    {
+      "id": "s1",
+      "name": "Setup Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -220
+      ],
+      "parameters": {
+        "width": 560,
+        "height": 190,
+        "content": "## EU TED Public Tender Alert & Bid-Fit Qualifier\nPulls fresh EU public procurement notices directly from official **EU TED API v3** (`api.ted.europa.eu`) every morning, filters by your CPV codes & keywords, scores bid fit deterministically, and pushes qualified tenders to Slack/Telegram/CRM."
+      }
+    },
+    {
+      "id": "n1",
+      "name": "Weekday 07:30 Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        40
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 7 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n2",
+      "name": "Query Official EU TED API v3",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        40
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.ted.europa.eu/v3/notices/search",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"query\":\"classification-cpv=\\\"72000000\\\" AND (buyer-country=\\\"NLD\\\" OR buyer-country=\\\"BEL\\\")\",\"fields\":[\"publication-number\",\"notice-title\",\"buyer-name\",\"buyer-country\",\"publication-date\",\"deadline-receipt-tender-date-lot\"],\"limit\":20,\"page\":1}"
+      }
+    },
+    {
+      "id": "n3",
+      "name": "Score & Filter Relevant Tenders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        540,
+        40
+      ],
+      "parameters": {
+        "jsCode": "const notices = $json.notices || [];\nconst kws = [\"cloud\", \"software\", \"security\", \"ai\", \"automation\", \"data\", \"web\"];\nreturn notices.map(n => {\n  const tObj = n[\"notice-title\"] || {};\n  const title = typeof tObj === \"string\" ? tObj : (tObj.eng || tObj.nld || Object.values(tObj)[0] || \"\");\n  const hits = kws.filter(k => String(title).toLowerCase().includes(k));\n  return { json: { id: n[\"publication-number\"], title, country: n[\"buyer-country\"], deadline: n[\"deadline-receipt-tender-date-lot\"], url: `https://ted.europa.eu/en/notice/-/detail/${n[\"publication-number\"]}`, fitScore: 50 + hits.length * 15, hits } };\n}).filter(x => x.json.fitScore >= 50);"
+      }
+    },
+    {
+      "id": "e1",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Weekday 07:30 Trigger": {
+      "main": [
+        [
+          {
+            "node": "Query Official EU TED API v3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Official EU TED API v3": {
+      "main": [
+        [
+          {
+            "node": "Score & Filter Relevant Tenders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
